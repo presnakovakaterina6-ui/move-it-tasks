@@ -1,0 +1,203 @@
+@import "tailwindcss";
+
+/* Палитра «бумага». Тёмной темы нет: интерфейс всегда светлый. */
+:root {
+  --paper: #f5f2eb;
+  --paper-raised: #fbf9f4;
+  --ink: #1a1917;
+  --ink-soft: #6e6a62;
+  --line: #d9d4c9;
+  --accent: #e2583e;
+  --glow: #8fcbf0;
+  --done: #9a958b;
+  /* Текст закрытых задач: тот же тон, затемнённый до контраста WCAG AA (4.5:1) на бумаге. */
+  --done-text: #726d64;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-paper-raised: var(--paper-raised);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-glow: var(--glow);
+  --color-done: var(--done);
+  --color-done-text: var(--done-text);
+  --font-serif: var(--font-cormorant), "Cormorant Garamond", Georgia, serif;
+  --font-sans: var(--font-inter), Inter, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), "JetBrains Mono", ui-monospace, monospace;
+  --radius-card: 2px;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection {
+  background: var(--line);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+@layer components {
+  /* Подписи разделов: капитель, разрядка. */
+  .label-caps {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    font-size: 11px;
+    line-height: 1.3;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+  }
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+  .serif {
+    font-family: var(--font-serif);
+    /* У Cormorant по умолчанию «старинные» цифры — в датах и счётчиках они читаются хуже. */
+    font-variant-numeric: lining-nums;
+  }
+  .card {
+    background: var(--paper-raised);
+    border: 1px solid var(--line);
+    border-radius: 2px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 1rem;
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1;
+    transition: background-color 120ms ease, border-color 120ms ease;
+    cursor: pointer;
+    user-select: none;
+  }
+  .btn:hover {
+    border-color: var(--ink-soft);
+  }
+  .btn:disabled {
+    cursor: default;
+    opacity: 0.55;
+  }
+  .btn-primary {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--paper-raised);
+  }
+  .btn-primary:hover {
+    background: #34322e;
+    border-color: #34322e;
+  }
+  .btn-quiet {
+    border-color: transparent;
+    color: var(--ink-soft);
+    padding: 0 0.5rem;
+  }
+  .btn-quiet:hover {
+    border-color: transparent;
+    color: var(--ink);
+  }
+  .field {
+    width: 100%;
+    background: var(--paper-raised);
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    padding: 0.625rem 0.75rem;
+    font-size: 16px;
+    color: var(--ink);
+  }
+  .field:focus {
+    outline: none;
+    border-color: var(--ink);
+  }
+  .field::placeholder {
+    color: var(--ink-soft);
+  }
+  .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    background: var(--accent);
+    flex: none;
+  }
+  .dot-soft {
+    background: var(--ink-soft);
+  }
+  .skeleton-line {
+    height: 1px;
+    background: var(--line);
+    animation: skeleton 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes skeleton {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.sheet-enter {
+  animation: sheet-up 180ms ease-out;
+}
+
+@media (min-width: 1024px) {
+  .sheet-enter {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line,
+  .sheet-enter {
+    animation: none;
+  }
+}
+
+/* Нижняя панель не перекрывает контент и учитывает «чёлку» телефона. */
+.pb-safe {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px));
+}
