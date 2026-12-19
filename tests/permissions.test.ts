@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cardActions } from "@/components/tasks/actions";
-import type { Task } from "@/lib/mapping";
+import type { Task } from "@/lib/model";
 import { canEditFields, canEnterMetrics, canSetStatus, requiresReturnComment } from "@/lib/permissions";
 import { isPersonActive, parseTeam } from "@/lib/team";
 
@@ -31,7 +31,7 @@ describe("смена статуса", () => {
     expect(canEditFields("admin").ok).toBe(true);
     const r = canEditFields("member");
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.reason).toBe("Срок и ответственного меняют Ксения и Катя");
+    if (!r.ok) expect(r.reason).toMatch(/правят Ксения и Катя/);
   });
   it("цифры вносят admin и те, у кого есть право", () => {
     expect(canEnterMetrics({ role: "admin" })).toBe(true);
@@ -43,22 +43,19 @@ describe("смена статуса", () => {
 describe("кнопки на карточке", () => {
   const base: Task = {
     id: "1",
-    url: "",
     code: "Т01",
     title: "x",
-    fullTitle: "x",
     status: "Не начато",
-    statusRaw: "Не начато",
     type: "Сделать",
     block: null,
     assignee: "Люба",
-    assigneeId: null,
     due: null,
-    comment: "",
-    lastEdited: "",
+    description: "",
+    doneAt: null,
+    updatedAt: "",
   };
-  const luba = { name: "Люба", role: "member" as const, notionName: "Люба", canEnterMetrics: true };
-  const ksenia = { name: "Ксения", role: "admin" as const, notionName: "Ксения", canEnterMetrics: true };
+  const luba = { name: "Люба", role: "member" as const, canEnterMetrics: true };
+  const ksenia = { name: "Ксения", role: "admin" as const, canEnterMetrics: true };
 
   it("member видит «Сделано» и «В работе», но не «Готово»", () => {
     const keys = cardActions(base, luba).map((a) => a.label);
@@ -76,14 +73,13 @@ describe("кнопки на карточке", () => {
 
 describe("TEAM", () => {
   const raw = JSON.stringify([
-    { name: "Ксения", pin: "1234", role: "admin", notionName: "Ксения", canEnterMetrics: true, active: true },
-    { name: "Маша", pin: "0042", role: "member", notionName: "Маша", active: true, activeUntil: "2026-12-31" },
+    { name: "Ксения", pin: "1234", role: "admin", canEnterMetrics: true, active: true },
+    { name: "Маша", pin: "0042", role: "member", active: true, activeUntil: "2026-12-31" },
     { name: "Оля", pin: "1111", role: "member", active: false },
   ]);
   it("разбирает и проверяет", () => {
     const t = parseTeam(raw);
     expect(t).toHaveLength(3);
-    expect(t[2].notionName).toBe("Оля");
     expect(isPersonActive(t[1], "2026-12-31")).toBe(true);
     expect(isPersonActive(t[1], "2027-01-01")).toBe(false);
     expect(isPersonActive(t[2], "2026-12-18")).toBe(false);

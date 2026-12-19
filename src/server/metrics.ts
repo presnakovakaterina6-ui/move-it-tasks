@@ -1,85 +1,48 @@
 /**
- * Базы «Цифры недели» и «Цели месяца».
+ * «Цифры недели» и «Цели месяца».
  */
-import { isFullPage, type PageObjectResponse } from "@notionhq/client";
 import { formatWeekTitle } from "@/lib/dates";
-import { GOALS_PROP, METRICS_PROP, readDate, readNumber, readText, toRichText, type PageLike } from "@/lib/mapping";
+import { UserFacingError } from "@/lib/errors";
 import type { Goal, WeekMetrics } from "@/lib/metrics";
-import { cached, invalidate } from "./cache";
-import { timezone } from "./config";
-import { collectAll, notionCall } from "./notion";
-import { loadSchema } from "./schema";
+import { db, type Db } from "./db";
 
-function pageToWeek(page: PageObjectResponse): WeekMetrics | null {
-  const p = page as unknown as PageLike;
-  const tz = timezone();
-  const weekStart = readDate(p, METRICS_PROP.start, tz);
-  if (!weekStart) return null;
+interface WeekRow {
+  week_start: string;
+  leads: number | null;
+  booked: number | null;
+  arrived: number | null;
+  bought: number | null;
+  revenue: number | null;
+  ad_spend: number | null;
+  reach: number | null;
+  entered_by: string;
+  comment: string;
+}
+
+const WEEK_COLUMNS =
+  "to_char(week_start, 'YYYY-MM-DD') as week_start, leads, booked, arrived, bought, revenue, ad_spend, reach, entered_by, comment";
+
+function toWeek(r: WeekRow): WeekMetrics {
   return {
-    id: page.id,
-    weekStart,
-    title: readText(p, METRICS_PROP.week),
-    leads: readNumber(p, METRICS_PROP.leads),
-    booked: readNumber(p, METRICS_PROP.booked),
-    arrived: readNumber(p, METRICS_PROP.arrived),
-    bought: readNumber(p, METRICS_PROP.bought),
-    revenue: readNumber(p, METRICS_PROP.revenue),
-    adSpend: readNumber(p, METRICS_PROP.adSpend),
-    reach: readNumber(p, METRICS_PROP.reach),
-    enteredBy: readText(p, METRICS_PROP.enteredBy),
-    comment: readText(p, METRICS_PROP.comment),
+    id: r.week_start,
+    weekStart: r.week_start,
+    title: formatWeekTitle(r.week_start),
+    leads: r.leads,
+    booked: r.booked,
+    arrived: r.arrived,
+    bought: r.bought,
+    revenue: r.revenue,
+    adSpend: r.ad_spend,
+    reach: r.reach,
+    enteredBy: r.entered_by,
+    comment: r.comment,
   };
 }
 
-function pageToGoal(page: PageObjectResponse): Goal | null {
-  const p = page as unknown as PageLike;
-  const tz = timezone();
-  const from = readDate(p, GOALS_PROP.from, tz);
-  const to = readDate(p, GOALS_PROP.to, tz);
-  if (!from || !to) return null;
-  return {
-    id: page.id,
-    title: readText(p, GOALS_PROP.period),
-    from,
-    to,
-    arrivedGoal: readNumber(p, GOALS_PROP.arrivedGoal),
-    boughtGoal: readNumber(p, GOALS_PROP.boughtGoal),
-    revenueGoal: readNumber(p, GOALS_PROP.revenueGoal),
-    costCeiling: readNumber(p, GOALS_PROP.costCeiling),
-  };
-}
-
-/** Все недели (их немного — одна строка в неделю), отсортированы по началу. */
-export async function listWeeks(): Promise<WeekMetrics[]> {
-  return cached("metrics:weeks", async () => {
-    const schema = await loadSchema("metrics");
-    const pages = await collectAll({ op: "metrics.query", id: schema.dataSourceId }, (c, cursor) =>
-      c.dataSources.query({ data_source_id: schema.dataSourceId, start_cursor: cursor, page_size: 100 }),
-    );
-    const weeks = pages
-      .filter(isFullPage)
-      .map(pageToWeek)
-      .filter((w): w is WeekMetrics => w != null)
-      .sort((a, b) => a.weekStart.localeCompare(b.weekStart));
-    // Если по ошибке две строки на одну неделю — берём последнюю.
-    const byStart = new Map<string, WeekMetrics>();
-    for (const w of weeks) byStart.set(w.weekStart, w);
-    return [...byStart.values()];
-  });
-}
-
-export async function listGoals(): Promise<Goal[]> {
-  return cached("metrics:goals", async () => {
-    const schema = await loadSchema("goals");
-    const pages = await collectAll({ op: "goals.query", id: schema.dataSourceId }, (c, cursor) =>
-      c.dataSources.query({ data_source_id: schema.dataSourceId, start_cursor: cursor, page_size: 100 }),
-    );
-    return pages
-      .filter(isFullPage)
-      .map(pageToGoal)
-      .filter((g): g is Goal => g != null)
-      .sort((a, b) => a.from.localeCompare(b.from));
-  });
+export async function listWeeks(conn?: Db): Promise<WeekMetrics[]> {
+  const d = conn ?? (await db());
+  const rows = await d.query<WeekRow>(`select ${WEEK_COLUMNS} from metric_weeks order by week_start`);
+  return rows.map(toWeek);
 }
 
 export interface WeekInput {
@@ -95,37 +58,83 @@ export interface WeekInput {
 }
 
 /** Создать или обновить строку недели. */
-export async function upsertWeek(input: WeekInput, enteredBy: string): Promise<WeekMetrics> {
-  const schema = await loadSchema("metrics");
-  const existing = await notionCall({ op: "metrics.find", id: schema.dataSourceId }, (c) =>
-    c.dataSources.query({
-      data_source_id: schema.dataSourceId,
-      filter: { property: METRICS_PROP.start, date: { equals: input.weekStart } } as never,
-      page_size: 10,
-    }),
+export async function upsertWeek(input: WeekInput, enteredBy: string, conn?: Db): Promise<WeekMetrics> {
+  const d = conn ?? (await db());
+  const rows = await d.query<WeekRow>(
+    `insert into metric_weeks (week_start, leads, booked, arrived, bought, revenue, ad_spend, reach, entered_by, comment)
+     values ($1::date, $2::int, $3::int, $4::int, $5::int, $6::int, $7::int, $8::int, $9::text, $10::text)
+     on conflict (week_start) do update set
+       leads = excluded.leads, booked = excluded.booked, arrived = excluded.arrived, bought = excluded.bought,
+       revenue = excluded.revenue, ad_spend = excluded.ad_spend, reach = excluded.reach,
+       entered_by = excluded.entered_by, comment = excluded.comment, updated_at = now()
+     returning ${WEEK_COLUMNS}`,
+    [input.weekStart, input.leads, input.booked, input.arrived, input.bought, input.revenue, input.adSpend, input.reach, enteredBy, input.comment],
   );
-  const num = (n: number | null) => ({ number: n });
-  const properties = {
-    [METRICS_PROP.week]: { title: toRichText(formatWeekTitle(input.weekStart)) },
-    [METRICS_PROP.start]: { date: { start: input.weekStart } },
-    [METRICS_PROP.leads]: num(input.leads),
-    [METRICS_PROP.booked]: num(input.booked),
-    [METRICS_PROP.arrived]: num(input.arrived),
-    [METRICS_PROP.bought]: num(input.bought),
-    [METRICS_PROP.revenue]: num(input.revenue),
-    [METRICS_PROP.adSpend]: num(input.adSpend),
-    [METRICS_PROP.reach]: num(input.reach),
-    [METRICS_PROP.enteredBy]: { rich_text: toRichText(enteredBy) },
-    [METRICS_PROP.comment]: { rich_text: input.comment ? toRichText(input.comment) : [] },
+  return toWeek(rows[0]);
+}
+
+interface GoalRow {
+  id: string;
+  title: string;
+  date_from: string;
+  date_to: string;
+  arrived_goal: number | null;
+  bought_goal: number | null;
+  revenue_goal: number | null;
+  cost_ceiling: number | null;
+}
+
+const GOAL_COLUMNS = `id::text as id, title, to_char(date_from, 'YYYY-MM-DD') as date_from, to_char(date_to, 'YYYY-MM-DD') as date_to,
+  arrived_goal, bought_goal, revenue_goal, cost_ceiling`;
+
+function toGoal(r: GoalRow): Goal {
+  return {
+    id: r.id,
+    title: r.title,
+    from: r.date_from,
+    to: r.date_to,
+    arrivedGoal: r.arrived_goal,
+    boughtGoal: r.bought_goal,
+    revenueGoal: r.revenue_goal,
+    costCeiling: r.cost_ceiling,
   };
-  const found = existing.results.find(isFullPage);
-  const page = found
-    ? await notionCall({ op: "metrics.update", id: found.id }, (c) => c.pages.update({ page_id: found.id, properties: properties as never }))
-    : await notionCall({ op: "metrics.create", id: schema.dataSourceId }, (c) =>
-        c.pages.create({ parent: { data_source_id: schema.dataSourceId }, properties: properties as never }),
-      );
-  invalidate("metrics:");
-  const week = isFullPage(page) ? pageToWeek(page) : null;
-  if (!week) throw new Error("Notion не вернул сохранённую строку");
-  return week;
+}
+
+export async function listGoals(conn?: Db): Promise<Goal[]> {
+  const d = conn ?? (await db());
+  const rows = await d.query<GoalRow>(`select ${GOAL_COLUMNS} from goals order by date_from`);
+  return rows.map(toGoal);
+}
+
+export type GoalInput = Omit<Goal, "id">;
+
+export async function createGoal(g: GoalInput, conn?: Db): Promise<Goal> {
+  const d = conn ?? (await db());
+  const rows = await d.query<GoalRow>(
+    `insert into goals (title, date_from, date_to, arrived_goal, bought_goal, revenue_goal, cost_ceiling)
+     values ($1::text, $2::date, $3::date, $4::int, $5::int, $6::int, $7::int) returning ${GOAL_COLUMNS}`,
+    [g.title, g.from, g.to, g.arrivedGoal, g.boughtGoal, g.revenueGoal, g.costCeiling],
+  );
+  return toGoal(rows[0]);
+}
+
+const UUID_RE = /^[0-9a-f-]{36}$/i;
+
+export async function updateGoal(id: string, g: GoalInput, conn?: Db): Promise<Goal> {
+  if (!UUID_RE.test(id)) throw new UserFacingError("not_found", "Такой цели нет", 404);
+  const d = conn ?? (await db());
+  const rows = await d.query<GoalRow>(
+    `update goals set title = $2::text, date_from = $3::date, date_to = $4::date, arrived_goal = $5::int,
+       bought_goal = $6::int, revenue_goal = $7::int, cost_ceiling = $8::int
+     where id = $1::uuid returning ${GOAL_COLUMNS}`,
+    [id, g.title, g.from, g.to, g.arrivedGoal, g.boughtGoal, g.revenueGoal, g.costCeiling],
+  );
+  if (!rows[0]) throw new UserFacingError("not_found", "Такой цели нет", 404);
+  return toGoal(rows[0]);
+}
+
+export async function deleteGoal(id: string, conn?: Db): Promise<void> {
+  if (!UUID_RE.test(id)) throw new UserFacingError("not_found", "Такой цели нет", 404);
+  const d = conn ?? (await db());
+  await d.query("delete from goals where id = $1::uuid", [id]);
 }

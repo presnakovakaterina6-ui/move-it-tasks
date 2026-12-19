@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isTaskStatus } from "@/lib/mapping";
+import { isTaskStatus } from "@/lib/model";
 import { canSetStatus, requiresReturnComment } from "@/lib/permissions";
 import { api, jsonError, readJson } from "@/server/auth";
 import { addComment, COMMENT_MAX } from "@/server/comments";

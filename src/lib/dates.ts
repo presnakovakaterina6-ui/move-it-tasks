@@ -45,10 +45,10 @@ export function today(tz: string = DEFAULT_TZ, now: Date = new Date()): string {
 }
 
 /**
- * Дата из Notion: либо «2026-12-24» (без времени), либо «2026-12-24T10:00:00.000+04:00».
+ * Дата из базы: либо «2026-12-24» (без времени), либо «2026-12-24T10:00:00.000+04:00».
  * Возвращает календарную дату в поясе студии.
  */
-export function notionDateToLocal(start: string | null | undefined, tz: string = DEFAULT_TZ): string | null {
+export function toLocalDate(start: string | null | undefined, tz: string = DEFAULT_TZ): string | null {
   if (!start) return null;
   if (ISO_DATE.test(start)) return start;
   const dt = new Date(start);

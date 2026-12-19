@@ -5,12 +5,12 @@ import {
   formatWeekShort,
   formatWeekTitle,
   mondayOf,
-  notionDateToLocal,
+  toLocalDate,
   sundayOf,
   today,
   weekStartsInRange,
 } from "@/lib/dates";
-import type { Task } from "@/lib/mapping";
+import type { Task } from "@/lib/model";
 import { buildTeam, groupHot, groupMine, isOverdue, overdueHint, weekProgress } from "@/lib/tasks-view";
 
 const TZ = "Asia/Tbilisi"; // UTC+4
@@ -18,19 +18,16 @@ const TZ = "Asia/Tbilisi"; // UTC+4
 function task(over: Partial<Task>): Task {
   return {
     id: over.id ?? Math.random().toString(36).slice(2),
-    url: "",
     code: null,
     title: "Задача",
-    fullTitle: "Задача",
     status: "Не начато",
-    statusRaw: "Не начато",
     type: "Сделать",
     block: null,
     assignee: "Люба",
-    assigneeId: null,
     due: null,
-    comment: "",
-    lastEdited: "2026-12-18T08:00:00.000Z",
+    description: "",
+    doneAt: null,
+    updatedAt: "2026-12-18T08:00:00.000Z",
     ...over,
   };
 }
@@ -42,12 +39,12 @@ describe("сегодня по Тбилиси", () => {
     // 20:00 UTC = 00:00 в Тбилиси, а в UTC ещё 17-е
     expect(today(TZ, new Date("2026-12-17T20:00:00Z"))).toBe("2026-12-18");
   });
-  it("дата Notion без времени не сдвигается", () => {
-    expect(notionDateToLocal("2026-12-24", TZ)).toBe("2026-12-24");
+  it("дата без времени не сдвигается", () => {
+    expect(toLocalDate("2026-12-24", TZ)).toBe("2026-12-24");
   });
-  it("дата Notion со временем — в пояс студии", () => {
-    expect(notionDateToLocal("2026-12-24T21:00:00.000+00:00", TZ)).toBe("2026-12-25");
-    expect(notionDateToLocal("2026-12-24T10:00:00.000+04:00", TZ)).toBe("2026-12-24");
+  it("дата со временем — в пояс студии", () => {
+    expect(toLocalDate("2026-12-24T21:00:00.000+00:00", TZ)).toBe("2026-12-25");
+    expect(toLocalDate("2026-12-24T10:00:00.000+04:00", TZ)).toBe("2026-12-24");
   });
 });
 
@@ -84,9 +81,9 @@ describe("просрочено / сегодня / неделя", () => {
     task({ id: "next-week", due: "2026-12-21" }),
     task({ id: "nodue", due: null }),
     task({ id: "decide", due: "2026-12-10", type: "Решить" }),
-    task({ id: "review", due: "2026-12-10", status: "Проверить", statusRaw: "Проверить" }),
-    task({ id: "done-fresh", due: "2026-12-15", status: "Готово", statusRaw: "Готово", lastEdited: "2026-12-16T10:00:00Z" }),
-    task({ id: "done-old", due: "2026-12-01", status: "Готово", statusRaw: "Готово", lastEdited: "2026-12-05T10:00:00Z" }),
+    task({ id: "review", due: "2026-12-10", status: "Проверить" }),
+    task({ id: "done-fresh", due: "2026-12-15", status: "Готово", doneAt: "2026-12-16T10:00:00Z" }),
+    task({ id: "done-old", due: "2026-12-01", status: "Готово", doneAt: "2026-12-05T10:00:00Z" }),
   ];
   const g = groupMine(tasks, todayIso, TZ);
   const ids = (list: Task[]) => list.map((t) => t.id);
@@ -148,7 +145,7 @@ describe("просрочено / сегодня / неделя", () => {
     const h = groupHot(
       [
         task({ id: "o", due: "2026-12-16", assignee: "Люба" }),
-        task({ id: "s", due: "2026-12-19", assignee: "Ксения", comment: "Блокирует: Т06, Т07" }),
+        task({ id: "s", due: "2026-12-19", assignee: "Ксения", description: "Блокирует: Т06, Т07" }),
         task({ id: "d1", type: "Решить", assignee: "Ксения", due: "2026-12-22" }),
         task({ id: "d2", type: "Решить", assignee: "Катя", due: "2026-12-24" }),
         task({ id: "r", status: "Проверить", due: "2026-12-18" }),

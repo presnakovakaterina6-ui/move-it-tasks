@@ -12,7 +12,7 @@ export function ErrorView({ error, reset }: { error: Error & { digest?: string }
     <div className="flex flex-col items-start gap-4 py-12" role="alert">
       <p className="serif text-3xl leading-tight">Не получилось загрузить.</p>
       <p className="max-w-prose text-ink-soft">
-        {known ? error.message : "Notion не ответил или ответил с ошибкой. Данные в Notion в порядке — попробуйте ещё раз."}
+        {known ? error.message : "Сервер не ответил или ответил с ошибкой. Данные в порядке — попробуйте ещё раз."}
       </p>
       <button type="button" className="btn btn-primary" onClick={() => reset()}>
         Повторить

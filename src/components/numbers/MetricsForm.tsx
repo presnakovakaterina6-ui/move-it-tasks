@@ -24,7 +24,17 @@ function toNum(v: string): number | null {
   return Number.isInteger(n) && n >= 0 ? n : NaN;
 }
 
-export function MetricsForm({ weekStart, initial }: { weekStart: string; initial: WeekMetrics | null }) {
+export function MetricsForm({
+  weekStart,
+  initial,
+  buttonLabel = "Внести цифры за прошлую неделю",
+  quiet = false,
+}: {
+  weekStart: string;
+  initial: WeekMetrics | null;
+  buttonLabel?: string;
+  quiet?: boolean;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Record<Key, string>>(() => {
@@ -44,8 +54,8 @@ export function MetricsForm({ weekStart, initial }: { weekStart: string; initial
 
   if (!open) {
     return (
-      <button type="button" className="btn btn-primary self-start" onClick={() => setOpen(true)}>
-        Внести цифры за прошлую неделю
+      <button type="button" className={`btn ${quiet ? "btn-quiet" : "btn-primary"} self-start`} onClick={() => setOpen(true)}>
+        {buttonLabel}
       </button>
     );
   }

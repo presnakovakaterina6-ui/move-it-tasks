@@ -6,6 +6,7 @@ import { groupHot } from "@/lib/tasks-view";
 import { EmptyBrackets } from "../Brackets";
 import { Section } from "./Section";
 import { DueLabel, TaskCard } from "./TaskCard";
+import { NewTaskButton } from "./TaskForm";
 import { TaskPanel } from "./TaskPanel";
 import { useTaskStore } from "./store";
 
@@ -13,7 +14,7 @@ export function HotBoard() {
   const { tasks, today, viewer, team, select } = useTaskStore();
   // Решения: сначала admin-ы кроме смотрящего (то есть Катя для Ксении), потом остальные.
   const ownersFirst = useMemo(
-    () => team.filter((p) => p.role === "admin" && p.notionName !== viewer.notionName).map((p) => p.notionName),
+    () => team.filter((p) => p.role === "admin" && p.name !== viewer.name).map((p) => p.name),
     [team, viewer],
   );
   const h = useMemo(() => groupHot(tasks, today, ownersFirst), [tasks, today, ownersFirst]);
@@ -23,7 +24,10 @@ export function HotBoard() {
   return (
     <div className="flex flex-col gap-8 pt-6 pb-8 lg:pt-10">
       <header className="flex flex-col gap-3">
-        <h1 className="serif text-[46px] leading-none font-medium lg:text-[80px]">что горит</h1>
+        <div className="flex items-end justify-between gap-4">
+          <h1 className="serif text-[46px] leading-none font-medium lg:text-[80px]">что горит</h1>
+          <NewTaskButton className="mb-1" />
+        </div>
         <p className="mono text-[13px] text-ink-soft">
           просрочено {s.overdue} · сегодня-завтра {s.soon} · решений ждём {s.decisions} · на проверке {s.review}
         </p>

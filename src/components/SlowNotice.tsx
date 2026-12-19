@@ -12,7 +12,7 @@ export function SlowNotice({ afterMs = 8000 }: { afterMs?: number }) {
   if (!slow) return null;
   return (
     <p className="text-ink-soft" role="status">
-      Notion отвечает медленно, ждём…
+      Сервер отвечает медленно, ждём…
     </p>
   );
 }

@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/client-api";
 import { formatDayShort, zonedDate } from "@/lib/dates";
-import type { Task } from "@/lib/mapping";
+import { COMMENT_MAX, type Task } from "@/lib/model";
 import { overdueHint } from "@/lib/tasks-view";
 import { DueLabel, TaskActions, TaskErrorLine } from "./TaskCard";
+import { TaskCreator, TaskForm } from "./TaskForm";
 import { useTaskStore } from "./store";
 
 interface CommentItem {
@@ -13,12 +14,10 @@ interface CommentItem {
   author: string;
   text: string;
   createdTime: string;
-  viaDashboard: boolean;
   /** локальный, ещё не сохранён */
   sending?: boolean;
 }
 
-const COMMENT_MAX = 2000;
 
 function commentTime(iso: string, TZ: string): string {
   const d = new Date(iso);
@@ -63,7 +62,7 @@ function Comments({ task }: { task: Task }) {
     const tempId = `tmp-${Date.now()}`;
     setItems((prev) => [
       ...(prev ?? []),
-      { id: tempId, author: viewer.name, text: body, createdTime: new Date().toISOString(), viaDashboard: true, sending: true },
+      { id: tempId, author: viewer.name, text: body, createdTime: new Date().toISOString(), sending: true },
     ]);
     setText("");
     setSendError(null);
@@ -160,7 +159,7 @@ function Comments({ task }: { task: Task }) {
 function AdminFields({ task }: { task: Task }) {
   const { team, updateFields, pending } = useTaskStore();
   const busy = Boolean(pending[task.id]);
-  const people = team.map((p) => p.notionName);
+  const people = team.map((p) => p.name);
   if (task.assignee && !people.includes(task.assignee)) people.push(task.assignee);
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -183,11 +182,9 @@ function AdminFields({ task }: { task: Task }) {
           className="field"
           value={task.assignee ?? ""}
           disabled={busy}
-          onChange={(e) => {
-            if (e.target.value) void updateFields(task.id, { assignee: e.target.value });
-          }}
+          onChange={(e) => void updateFields(task.id, { assignee: e.target.value || null })}
         >
-          {!task.assignee && <option value="">— не назначено —</option>}
+          <option value="">— не назначено —</option>
           {people.map((name) => (
             <option key={name} value={name}>
               {name}
@@ -199,15 +196,82 @@ function AdminFields({ task }: { task: Task }) {
   );
 }
 
+function DeleteTask({ task }: { task: Task }) {
+  const { removeTask } = useTaskStore();
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!confirm) {
+    return (
+      <button type="button" className="btn btn-quiet" onClick={() => setConfirm(true)}>
+        Удалить
+      </button>
+    );
+  }
+  return (
+    <div role="alertdialog" aria-label="Удалить задачу?" className="flex flex-col gap-2">
+      <p className="text-[14px]">Удалить «{task.title}»? Задача пропадёт у всех.</p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={busy}
+          autoFocus
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            try {
+              await removeTask(task.id);
+            } catch (e) {
+              setError(`Не получилось удалить. ${(e as Error).message}`);
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Удаляем…" : "Да, удалить"}
+        </button>
+        <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => setConfirm(false)}>
+          Отмена
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="flex gap-2 text-[14px]">
+          <span className="dot mt-[7px]" aria-hidden="true" />
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function TaskDetails({ task, onClose }: { task: Task; onClose?: () => void }) {
   const { viewer, today } = useTaskStore();
   const isAdmin = viewer.role === "admin";
+  const [editing, setEditing] = useState(false);
+  const [prevId, setPrevId] = useState(task.id);
+  if (prevId !== task.id) {
+    setPrevId(task.id);
+    setEditing(false);
+  }
+
+  if (editing) {
+    return (
+      <div className="flex flex-col gap-6">
+        <div className="flex items-start justify-between gap-4">
+          <h2 className="serif text-[34px] leading-none font-medium">правка</h2>
+          <p className="mono text-[12px] text-ink-soft">{task.code ? `[${task.code}]` : ""}</p>
+        </div>
+        <TaskForm task={task} onCancel={() => setEditing(false)} onDone={() => setEditing(false)} />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-start justify-between gap-4">
         <div className="flex flex-col gap-2">
           <p className="mono text-[12px] text-ink-soft">
-            {task.code ? `[${task.code}]` : ""} {task.statusRaw ?? "без статуса"}
+            {task.code ? `[${task.code}]` : ""} {task.status}
           </p>
           <h2 className="serif text-[28px] leading-tight font-semibold lg:text-[34px]">{task.title}</h2>
         </div>
@@ -236,22 +300,32 @@ export function TaskDetails({ task, onClose }: { task: Task; onClose?: () => voi
       <TaskActions task={task} inPanel />
       <TaskErrorLine id={task.id} />
 
-      {task.comment && (
+      {task.description && (
         <section className="flex flex-col gap-2">
           <h3 className="label-caps">Описание</h3>
-          <p className="text-[15px] whitespace-pre-line">{task.comment}</p>
+          <p className="text-[15px] whitespace-pre-line">{task.description}</p>
         </section>
       )}
 
       <Comments key={task.id} task={task} />
 
-      {isAdmin && task.url && (
-        <a href={task.url} target="_blank" rel="noreferrer" className="text-[14px] text-ink-soft underline decoration-1 underline-offset-4 hover:text-ink">
-          Открыть в Notion
-        </a>
+      {isAdmin && (
+        <div className="flex flex-wrap items-start gap-2 border-t border-line pt-4">
+          <button type="button" className="btn" onClick={() => setEditing(true)}>
+            Править
+          </button>
+          <DeleteTask key={task.id} task={task} />
+        </div>
       )}
     </div>
   );
+}
+
+/** Страница /task/[id]: задача из хранилища, чтобы правка сразу была видна. */
+export function StandaloneTask() {
+  const { selected } = useTaskStore();
+  if (!selected) return <p className="text-ink-soft">Задачу удалили</p>;
+  return <TaskDetails task={selected} />;
 }
 
 /**
@@ -266,26 +340,29 @@ export function TaskPanel({
   variant?: "column" | "drawer";
   emptyText?: string;
 }) {
-  const { selected, select } = useTaskStore();
+  const { selected, select, creating } = useTaskStore();
   const close = useCallback(() => select(null), [select]);
 
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || creating) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, close]);
+  }, [selected, close, creating]);
 
   if (!selected) {
-    if (variant === "drawer") return null;
+    if (variant === "drawer") return <TaskCreator />;
     return (
+      <>
+      <TaskCreator />
       <aside className="hidden lg:block">
         <div className="sticky top-6 flex min-h-64 items-center justify-center border border-dashed border-line p-8 text-center text-ink-soft">
           {emptyText}
         </div>
       </aside>
+      </>
     );
   }
 
@@ -296,6 +373,7 @@ export function TaskPanel({
 
   return (
     <>
+      <TaskCreator />
       <div
         className={`fixed inset-0 z-40 bg-ink/20 ${variant === "column" ? "lg:hidden" : ""}`}
         aria-hidden="true"

@@ -1,17 +1,8 @@
 /**
- * Настройки из переменных окружения. Только для сервера: токен и PIN не попадают в браузер.
+ * Настройки из переменных окружения. Только для сервера: PIN и секреты не попадают в браузер.
  */
-import { extractNotionId } from "@notionhq/client";
 import { DEFAULT_TZ, today } from "@/lib/dates";
 import { isPersonActive, parseTeam, type Person } from "@/lib/team";
-
-/** id из ссылки на базу или из самого id; null, если не похоже ни на то, ни на другое. */
-export function normalizeNotionId(raw: string | undefined): string | null {
-  if (!raw) return null;
-  const v = raw.trim();
-  if (!v) return null;
-  return extractNotionId(v);
-}
 
 export function timezone(): string {
   return process.env.APP_TIMEZONE?.trim() || DEFAULT_TZ;
@@ -19,31 +10,6 @@ export function timezone(): string {
 
 export function todayLocal(now: Date = new Date()): string {
   return today(timezone(), now);
-}
-
-export function notionToken(): string {
-  const t = process.env.NOTION_TOKEN?.trim();
-  if (!t) throw new Error("NOTION_TOKEN не задан");
-  return t;
-}
-
-export type DbKey = "tasks" | "metrics" | "goals";
-
-const DB_ENV: Record<DbKey, string> = {
-  tasks: "NOTION_TASKS_DB_ID",
-  metrics: "NOTION_METRICS_DB_ID",
-  goals: "NOTION_GOALS_DB_ID",
-};
-
-export function dbEnvName(key: DbKey): string {
-  return DB_ENV[key];
-}
-
-export function dbId(key: DbKey): string {
-  const name = DB_ENV[key];
-  const id = normalizeNotionId(process.env[name]);
-  if (!id) throw new Error(`${name} не задан или не похож на id/ссылку базы Notion`);
-  return id;
 }
 
 export function sessionSecret(): Uint8Array {

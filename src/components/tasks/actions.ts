@@ -1,4 +1,4 @@
-import { STATUS, type Task, type TaskStatus } from "@/lib/mapping";
+import { STATUS, type Task, type TaskStatus } from "@/lib/model";
 import type { PublicPerson } from "@/lib/team";
 
 export interface CardAction {
@@ -13,7 +13,7 @@ export interface CardAction {
 /** Какие кнопки показать на карточке — по роли и статусу. Сервер всё равно проверяет права сам. */
 export function cardActions(task: Task, viewer: PublicPerson): CardAction[] {
   const isAdmin = viewer.role === "admin";
-  const isOwn = task.assignee === viewer.notionName;
+  const isOwn = task.assignee === viewer.name;
   if (!isAdmin && !isOwn) return [];
 
   if (task.status === STATUS.done) {

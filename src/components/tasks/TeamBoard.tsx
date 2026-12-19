@@ -3,8 +3,9 @@
 import { useMemo, useState } from "react";
 import { formatDayShort } from "@/lib/dates";
 import { tasksWord } from "@/lib/format";
-import { ALL_STATUSES, STATUS, type TaskStatus } from "@/lib/mapping";
+import { ALL_STATUSES, STATUS, type TaskStatus } from "@/lib/model";
 import { buildTeam } from "@/lib/tasks-view";
+import { NewTaskButton } from "./TaskForm";
 import { TaskPanel } from "./TaskPanel";
 import { useTaskStore } from "./store";
 
@@ -25,12 +26,14 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
   );
 }
 
-export function TeamBoard({ blocks }: { blocks: string[] }) {
-  const { tasks, today, team, select } = useTaskStore();
+export function TeamBoard() {
+  const { tasks, today, team, select, blocks: allBlocks } = useTaskStore();
+  // В фильтре — только блоки, в которых есть задачи.
+  const blocks = useMemo(() => allBlocks.filter((b) => tasks.some((t) => t.block === b)), [allBlocks, tasks]);
   const [block, setBlock] = useState<string | null>(null);
   const [status, setStatus] = useState<StatusFilter>("open");
 
-  const people = useMemo(() => team.map((p) => p.notionName), [team]);
+  const people = useMemo(() => team.map((p) => p.name), [team]);
   const visible = useMemo(
     () =>
       tasks.filter((t) => {
@@ -46,7 +49,10 @@ export function TeamBoard({ blocks }: { blocks: string[] }) {
   return (
     <div className="flex flex-col gap-6 pt-6 pb-8 lg:pt-10">
       <header className="flex flex-col gap-3">
-        <h1 className="serif text-[46px] leading-none font-medium lg:text-[80px]">команда</h1>
+        <div className="flex items-end justify-between gap-4">
+          <h1 className="serif text-[46px] leading-none font-medium lg:text-[80px]">команда</h1>
+          <NewTaskButton className="mb-1" />
+        </div>
         <p className="mono text-[13px] text-ink-soft">две недели вперёд · больше трёх задач в день — подсвечено</p>
       </header>
 

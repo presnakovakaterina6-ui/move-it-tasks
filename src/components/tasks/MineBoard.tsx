@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatDayShort } from "@/lib/dates";
 import { counter } from "@/lib/format";
-import { STATUS, type Task } from "@/lib/mapping";
+import { STATUS, type Task } from "@/lib/model";
 import { groupMine, weekProgress } from "@/lib/tasks-view";
 import { BracketFrame, EmptyBrackets } from "../Brackets";
 import { Section } from "./Section";
 import { TaskCard } from "./TaskCard";
+import { NewTaskButton } from "./TaskForm";
 import { TaskPanel } from "./TaskPanel";
 import { useTaskStore } from "./store";
 
@@ -41,12 +42,15 @@ function Header({ open, done, total, today }: { open: number; done: number; tota
           </div>
         </div>
       )}
-      <p className="mono flex items-center justify-between text-[13px] text-ink-soft">
+      <div className="mono flex items-center justify-between gap-3 text-[13px] text-ink-soft">
         <span>
           <span className="text-ink">{counter(done, total)}</span> за неделю
         </span>
-        <span>{formatDayShort(today)}</span>
-      </p>
+        <span className="flex items-center gap-4">
+          <NewTaskButton />
+          <span>{formatDayShort(today)}</span>
+        </span>
+      </div>
     </header>
   );
 }
@@ -74,7 +78,7 @@ function useKeyboard(order: Task[]) {
         go(idx <= 0 ? 0 : idx - 1);
       } else if (e.key === "d" && selectedId) {
         const t = order[idx];
-        if (t && t.status !== STATUS.done && t.status !== STATUS.review && (t.assignee === viewer.notionName || viewer.role === "admin")) {
+        if (t && t.status !== STATUS.done && t.status !== STATUS.review && (t.assignee === viewer.name || viewer.role === "admin")) {
           e.preventDefault();
           void changeStatus(t.id, STATUS.review);
         }

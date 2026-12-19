@@ -103,3 +103,33 @@ export function BottomNav({ viewer }: { viewer: PublicPerson }) {
     </nav>
   );
 }
+
+const ADMIN_LINKS = [
+  { href: "/import", label: "Импорт задач" },
+  { href: "/goals", label: "Цели месяца" },
+  { href: "/health", label: "Состояние" },
+];
+
+/** Служебные страницы Ксении и Кати — внизу каждого экрана. */
+export function AdminFooter({ viewer }: { viewer: PublicPerson }) {
+  const pathname = usePathname();
+  if (viewer.role !== "admin") return null;
+  return (
+    <footer className="mx-auto w-full max-w-7xl px-4 pb-24 lg:px-8 lg:pb-8">
+      <nav aria-label="Настройки" className="flex flex-wrap items-center gap-x-1 border-t border-line pt-3 text-[13px] text-ink-soft">
+        {ADMIN_LINKS.map((l, i) => (
+          <span key={l.href} className="flex items-center gap-x-1">
+            {i > 0 && <span aria-hidden="true">·</span>}
+            <Link
+              href={l.href}
+              aria-current={pathname.startsWith(l.href) ? "page" : undefined}
+              className={`flex min-h-11 items-center px-2 ${pathname.startsWith(l.href) ? "text-ink underline decoration-1 underline-offset-4" : "hover:text-ink"}`}
+            >
+              {l.label}
+            </Link>
+          </span>
+        ))}
+      </nav>
+    </footer>
+  );
+}

@@ -1,8 +1,9 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiRequest } from "@/lib/client-api";
-import type { Task, TaskStatus } from "@/lib/mapping";
+import { DEFAULT_BLOCKS, type Task, type TaskStatus, type TaskType } from "@/lib/model";
 import type { PublicPerson } from "@/lib/team";
 
 export interface TaskError {
@@ -13,7 +14,18 @@ export interface TaskError {
 
 interface FieldsPatch {
   due?: string | null;
-  assignee?: string;
+  assignee?: string | null;
+}
+
+/** Поля формы задачи (создание и правка). */
+export interface TaskDraft {
+  code: string;
+  title: string;
+  type: TaskType;
+  block: string;
+  assignee: string;
+  due: string;
+  description: string;
 }
 
 interface TaskStoreValue {
@@ -28,12 +40,21 @@ interface TaskStoreValue {
   selected: Task | null;
   /** Увеличивается, когда нужно поставить фокус в поле комментария. */
   commentFocusTick: number;
-  /** Увеличивается после записи, которая добавила комментарий в Notion (лента перечитывается). */
+  /** Увеличивается после записи, которая добавила комментарий (лента перечитывается). */
   commentsVersion: number;
   select: (id: string | null, opts?: { focusComment?: boolean }) => void;
   changeStatus: (id: string, to: TaskStatus, comment?: string) => Promise<boolean>;
   updateFields: (id: string, patch: FieldsPatch) => Promise<boolean>;
   dismissError: (id: string) => void;
+  /** Блоки для выбора в форме. */
+  blocks: string[];
+  /** Создать (id = null) или сохранить задачу. Ошибку бросает — форма покажет её. */
+  saveTask: (id: string | null, draft: TaskDraft) => Promise<Task>;
+  removeTask: (id: string) => Promise<void>;
+  scope: "mine" | "all";
+  /** Открыта форма новой задачи (кнопка «+ Задача»). */
+  creating: boolean;
+  setCreating: (v: boolean) => void;
 }
 
 const Ctx = createContext<TaskStoreValue | null>(null);
@@ -46,7 +67,7 @@ export function useTaskStore(): TaskStoreValue {
 
 function isRetryable(e: unknown): boolean {
   if (!(e instanceof ApiError)) return true;
-  return e.status === 0 || e.status === 409 || e.status >= 500;
+  return e.status === 0 || e.status >= 500;
 }
 
 export function TaskStoreProvider({
@@ -57,6 +78,8 @@ export function TaskStoreProvider({
   tz,
   initialSelectedId = null,
   standalone = false,
+  scope = "all",
+  blocks = [...DEFAULT_BLOCKS],
   children,
 }: {
   initialTasks: Task[];
@@ -67,8 +90,13 @@ export function TaskStoreProvider({
   initialSelectedId?: string | null;
   /** Страница /task/[id]: адрес уже правильный, history не трогаем. */
   standalone?: boolean;
+  /** «mine» — на экране только задачи смотрящего: новые чужие задачи сюда не добавляем. */
+  scope?: "mine" | "all";
+  blocks?: string[];
   children: React.ReactNode;
 }) {
+  const router = useRouter();
+  const [creating, setCreating] = useState(false);
   const [tasks, setTasks] = useState<Task[]>(initialTasks);
   const [pending, setPending] = useState<Record<string, string | undefined>>({});
   const [errors, setErrors] = useState<Record<string, TaskError | undefined>>({});
@@ -138,7 +166,7 @@ export function TaskStoreProvider({
         prev.map((t) => {
           if (t.id !== id) return t;
           before = t;
-          return { ...t, status: to, statusRaw: to };
+          return { ...t, status: to };
         }),
       );
       setPending((p) => ({ ...p, [id]: "сохраняем" }));
@@ -154,7 +182,7 @@ export function TaskStoreProvider({
       } catch (e) {
         if (before) {
           const prevTask = before;
-          setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: prevTask.status, statusRaw: prevTask.statusRaw } : t)));
+          setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: prevTask.status } : t)));
         }
         const retryable = isRetryable(e);
         const msg = e instanceof Error ? e.message : "Что-то пошло не так";
@@ -178,7 +206,11 @@ export function TaskStoreProvider({
         prev.map((t) => {
           if (t.id !== id) return t;
           before = t;
-          return { ...t, ...(patch.due !== undefined ? { due: patch.due } : {}), ...(patch.assignee ? { assignee: patch.assignee } : {}) };
+          return {
+            ...t,
+            ...(patch.due !== undefined ? { due: patch.due } : {}),
+            ...(patch.assignee !== undefined ? { assignee: patch.assignee } : {}),
+          };
         }),
       );
       setPending((p) => ({ ...p, [id]: "сохраняем" }));
@@ -211,6 +243,50 @@ export function TaskStoreProvider({
     actionsRef.current = { changeStatus, updateFields };
   }, [changeStatus, updateFields]);
 
+  const saveTask = useCallback(
+    async (id: string | null, draft: TaskDraft): Promise<Task> => {
+      const json = {
+        code: draft.code.trim() || null,
+        title: draft.title,
+        type: draft.type,
+        block: draft.block.trim() || null,
+        assignee: draft.assignee || null,
+        due: draft.due || null,
+        description: draft.description,
+      };
+      if (id == null) {
+        const { task } = await apiRequest<{ task: Task }>("/api/tasks", { method: "POST", json });
+        if (scope === "all" || task.assignee === viewer.name) setTasks((prev) => [...prev, task]);
+        router.refresh();
+        return task;
+      }
+      const { task } = await apiRequest<{ task: Task }>(`/api/tasks/${id}`, { method: "PATCH", json });
+      if (scope === "mine" && task.assignee !== viewer.name && !standalone) {
+        setTasks((prev) => prev.filter((t) => t.id !== id));
+      } else {
+        replaceTask(task);
+      }
+      setCommentsVersion((n) => n + 1);
+      router.refresh();
+      return task;
+    },
+    [replaceTask, router, scope, standalone, viewer.name],
+  );
+
+  const removeTask = useCallback(
+    async (id: string): Promise<void> => {
+      await apiRequest(`/api/tasks/${id}`, { method: "DELETE" });
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+      if (standalone) {
+        router.replace("/");
+        return;
+      }
+      select(null);
+      router.refresh();
+    },
+    [router, select, standalone],
+  );
+
   const selected = useMemo(() => tasks.find((t) => t.id === selectedId) ?? null, [tasks, selectedId]);
 
   const value: TaskStoreValue = {
@@ -229,6 +305,12 @@ export function TaskStoreProvider({
     changeStatus,
     updateFields,
     dismissError,
+    blocks,
+    scope,
+    saveTask,
+    removeTask,
+    creating,
+    setCreating,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

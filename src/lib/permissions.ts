@@ -1,4 +1,4 @@
-import { STATUS, type TaskStatus } from "./mapping";
+import { STATUS, type TaskStatus } from "./model";
 
 export type Role = "admin" | "member";
 
@@ -28,10 +28,10 @@ export function canSetStatus(args: {
   return { ok: true };
 }
 
-/** Срок и ответственного меняют только admin. */
+/** Срок, ответственного, название и описание меняют только admin. */
 export function canEditFields(role: Role): Permission {
   if (role === "admin") return { ok: true };
-  return { ok: false, reason: "Срок и ответственного меняют Ксения и Катя" };
+  return { ok: false, reason: "Задачи правят Ксения и Катя: срок, ответственного, название" };
 }
 
 /**

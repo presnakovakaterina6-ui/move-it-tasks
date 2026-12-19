@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { formatDayShort } from "@/lib/dates";
-import { STATUS, type Task } from "@/lib/mapping";
+import { STATUS, type Task } from "@/lib/model";
 import { isOverdue } from "@/lib/tasks-view";
 import { cardActions, type CardAction } from "./actions";
 import { useTaskStore } from "./store";
@@ -180,14 +180,14 @@ export function TaskCard({
         </button>
       </h3>
       <TaskMeta task={task} showAssignee={showAssignee} />
-      {!compact && task.comment && (
+      {!compact && task.description && (
         <button
           type="button"
           className={`text-left text-[14px] whitespace-pre-line text-ink-soft ${expanded ? "" : "line-clamp-2"}`}
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
         >
-          {task.comment}
+          {task.description}
         </button>
       )}
       <TaskActions task={task} />

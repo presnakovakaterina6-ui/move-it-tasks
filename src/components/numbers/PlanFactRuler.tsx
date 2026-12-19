@@ -106,7 +106,7 @@ export function planNote(args: {
   money?: boolean;
 }): string {
   const fmt = args.money ? formatMoney : formatInt;
-  if (args.goal == null) return "Цель не задана в Notion";
+  if (args.goal == null) return "Цель не задана";
   if (args.neededPerWeek == null) {
     return args.fact >= args.goal ? `Период закрыт: ${fmt(args.fact)} из ${fmt(args.goal)}` : `Период закончился: ${fmt(args.fact)} из ${fmt(args.goal)}`;
   }

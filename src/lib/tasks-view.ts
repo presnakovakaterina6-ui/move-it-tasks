@@ -2,8 +2,8 @@
  * Чистые функции группировки задач для экранов «Мои», «Горит», «Команда».
  * Работают и на сервере, и в браузере (после оптимистичной отметки карточка сразу переезжает в нужный блок).
  */
-import { addDays, diffDays, mondayOf, notionDateToLocal, sundayOf } from "./dates";
-import { parseBlockers, STATUS, TASK_TYPE, type Task } from "./mapping";
+import { addDays, diffDays, mondayOf, toLocalDate, sundayOf } from "./dates";
+import { parseBlockers, STATUS, TASK_TYPE, type Task } from "./model";
 
 /** Открытая задача — ещё не сдана: не «Готово» и не «Проверить». */
 export function isOpen(t: Task): boolean {
@@ -53,12 +53,12 @@ export interface MineGroups {
   doneRecent: Task[];
 }
 
-/** Задача закрыта в последние 7 дней (по дате последнего изменения в Notion). */
+/** Задача закрыта в последние 7 дней (по дате, когда поставили «Готово»). */
 export function isDoneRecently(t: Task, today: string, tz?: string): boolean {
   if (t.status !== STATUS.done) return false;
-  const edited = notionDateToLocal(t.lastEdited, tz);
-  if (!edited) return false;
-  return diffDays(today, edited) <= 6;
+  const done = toLocalDate(t.doneAt, tz);
+  if (!done) return false;
+  return diffDays(today, done) <= 6;
 }
 
 export function groupMine(tasks: readonly Task[], today: string, tz?: string): MineGroups {
@@ -154,8 +154,8 @@ export function groupHot(tasks: readonly Task[], today: string, decisionOwnersFi
   const decisions = tasks.filter((t) => isDecision(t) && isOpen(t));
   const review = tasks.filter((t) => t.status === STATUS.review);
   const blockers = sortTasks(
-    tasks.filter((t) => t.status !== STATUS.done && t.due != null && t.due <= horizon && parseBlockers(t.comment).length > 0),
-  ).map((task) => ({ task, blocks: parseBlockers(task.comment) }));
+    tasks.filter((t) => t.status !== STATUS.done && t.due != null && t.due <= horizon && parseBlockers(t.description).length > 0),
+  ).map((task) => ({ task, blocks: parseBlockers(task.description) }));
   return {
     overdue: groupByPerson(overdue),
     soon: sortTasks(soon),

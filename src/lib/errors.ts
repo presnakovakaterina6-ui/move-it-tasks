@@ -1,41 +1,24 @@
 /**
- * Перевод ошибок Notion в человеческие фразы. Никаких кодов на экране — код только в лог.
+ * Перевод ошибок в человеческие фразы. Никаких кодов на экране — код только в лог.
  */
 
-export type ErrorKind =
-  | "unauthorized"
-  | "no_access"
-  | "not_found"
-  | "conflict"
-  | "unavailable"
-  | "validation"
-  | "forbidden"
-  | "bad_request"
-  | "unknown";
+export type ErrorKind = "config" | "not_found" | "conflict" | "unavailable" | "validation" | "forbidden" | "bad_request" | "unknown";
 
 export interface AppError {
   kind: ErrorKind;
   message: string;
   /** HTTP-статус для ответа API */
   httpStatus: number;
-  /** код Notion — только для лога */
+  /** код ошибки базы — только для лога */
   code?: string;
 }
 
-interface ErrorLike {
-  code?: unknown;
-  status?: unknown;
-  message?: unknown;
-  name?: unknown;
-}
-
 export const MESSAGES = {
-  unauthorized: "Доступ к Notion отключён. Нужен новый токен",
-  noAccess: "Интеграции не дали доступ к базе. В Notion: «•••» у базы → Connections → добавить интеграцию",
-  pageGone: "Задачу удалили или переместили в Notion",
-  unavailable: "Notion не отвечает. Попробуйте через минуту",
-  validation: "Не получилось сохранить. Ксения уже видит ошибку в /health",
-  conflict: "Notion занят другой правкой этой задачи. Попробуйте ещё раз",
+  config: "База данных не подключена. Ксения видит подсказку на странице «Состояние»",
+  notFound: "Задачу удалили",
+  unavailable: "База не отвечает. Попробуйте через минуту",
+  conflict: "Такой код задачи уже есть. Выберите другой",
+  validation: "Не получилось сохранить: данные не подошли базе",
   unknown: "Что-то пошло не так. Попробуйте ещё раз",
 } as const;
 
@@ -49,63 +32,43 @@ export class UserFacingError extends Error {
   }
 }
 
-/**
- * @param context — что запрашивали: страницу задачи или базу. От этого зависит смысл object_not_found.
- */
-export function classifyError(err: unknown, context: "page" | "database" = "database"): AppError {
-  if (err instanceof UserFacingError) {
-    return { kind: err.kind, message: err.message, httpStatus: err.httpStatus };
-  }
+/** Настройка не задана (например, DATABASE_URL). */
+export class ConfigError extends Error {}
+
+interface ErrorLike {
+  code?: unknown;
+  errno?: unknown;
+  name?: unknown;
+}
+
+const CONNECTION_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EPIPE",
+  "CONNECT_TIMEOUT",
+  "CONNECTION_CLOSED",
+  "CONNECTION_ENDED",
+  "CONNECTION_DESTROYED",
+  "57P01", // admin_shutdown
+  "57P03", // cannot_connect_now
+  "53300", // too_many_connections
+]);
+
+export function classifyError(err: unknown): AppError {
+  if (err instanceof UserFacingError) return { kind: err.kind, message: err.message, httpStatus: err.httpStatus };
+  if (err instanceof ConfigError) return { kind: "config", message: MESSAGES.config, httpStatus: 503 };
   const e = (err ?? {}) as ErrorLike;
   const code = typeof e.code === "string" ? e.code : undefined;
-  const status = typeof e.status === "number" ? e.status : undefined;
-
-  if (code === "unauthorized" || status === 401) {
-    return { kind: "unauthorized", message: MESSAGES.unauthorized, httpStatus: 502, code };
-  }
-  if (code === "object_not_found" || status === 404) {
-    if (context === "page") return { kind: "not_found", message: MESSAGES.pageGone, httpStatus: 404, code };
-    return { kind: "no_access", message: MESSAGES.noAccess, httpStatus: 502, code };
-  }
-  if (code === "restricted_resource" || status === 403) {
-    return { kind: "no_access", message: MESSAGES.noAccess, httpStatus: 502, code };
-  }
-  if (code === "conflict_error" || status === 409) {
-    return { kind: "conflict", message: MESSAGES.conflict, httpStatus: 409, code };
-  }
-  if (
-    code === "rate_limited" ||
-    code === "internal_server_error" ||
-    code === "service_unavailable" ||
-    code === "service_overload" ||
-    code === "gateway_timeout" ||
-    code === "notionhq_client_request_timeout" ||
-    (status != null && (status === 429 || status >= 500))
-  ) {
+  if (code && (CONNECTION_CODES.has(code) || code.startsWith("08"))) {
     return { kind: "unavailable", message: MESSAGES.unavailable, httpStatus: 503, code };
   }
-  if (code === "validation_error" || code === "invalid_request" || status === 400) {
-    return { kind: "validation", message: MESSAGES.validation, httpStatus: 502, code };
+  if (code === "23505") return { kind: "conflict", message: MESSAGES.conflict, httpStatus: 409, code };
+  if (code && (code.startsWith("22") || code.startsWith("23"))) {
+    return { kind: "validation", message: MESSAGES.validation, httpStatus: 400, code };
   }
-  if (e.name === "AbortError" || e.name === "TimeoutError") {
-    return { kind: "unavailable", message: MESSAGES.unavailable, httpStatus: 503, code };
-  }
+  if (code === "42P01") return { kind: "config", message: MESSAGES.config, httpStatus: 503, code };
   return { kind: "unknown", message: MESSAGES.unknown, httpStatus: 500, code };
-}
-
-/** Можно ли повторить запрос автоматически. */
-export function isRetryable(err: unknown): boolean {
-  const e = (err ?? {}) as ErrorLike;
-  const code = typeof e.code === "string" ? e.code : undefined;
-  const status = typeof e.status === "number" ? e.status : undefined;
-  if (code === "rate_limited" || code === "notionhq_client_request_timeout") return true;
-  if (code === "internal_server_error" || code === "service_unavailable" || code === "service_overload" || code === "gateway_timeout") return true;
-  if (status != null && (status === 429 || status >= 500)) return true;
-  // сетевые ошибки fetch
-  return e.name === "TypeError" && typeof e.message === "string" && /fetch/i.test(e.message);
-}
-
-export function isConflict(err: unknown): boolean {
-  const e = (err ?? {}) as ErrorLike;
-  return e.code === "conflict_error" || e.status === 409;
 }

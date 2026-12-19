@@ -33,7 +33,17 @@ export default async function NumbersPage({ searchParams }: { searchParams: Prom
     adSpend: data?.adSpend ?? null,
   });
   const goal = goalForWeek(goals, week, weekEnd);
-  const showForm = canEnterMetrics(person) && !isWeekComplete(lastWeekData);
+  const isAdmin = person.role === "admin";
+  // Люба вносит прошлую неделю; Ксения и Катя могут исправить любую прошедшую — ту, что открыта на экране.
+  const formWeek = isAdmin ? week : lastWeek;
+  const formData = isAdmin ? data : lastWeekData;
+  const formComplete = isWeekComplete(formData);
+  const showForm = canEnterMetrics(person) && (isAdmin || !formComplete);
+  const formLabel = formComplete
+    ? `Исправить цифры за ${formatWeekShort(formWeek)}`
+    : formWeek === lastWeek
+      ? "Внести цифры за прошлую неделю"
+      : `Внести цифры за ${formatWeekShort(formWeek)}`;
   const prev = addDays(week, -7);
   const next = addDays(week, 7);
   const hasNext = next <= lastWeek;
@@ -68,7 +78,7 @@ export default async function NumbersPage({ searchParams }: { searchParams: Prom
           )}
         </nav>
         {data?.enteredBy && <p className="mono text-[12px] text-ink-soft">внесено: {data.enteredBy}</p>}
-        {showForm && <MetricsForm key={lastWeek} weekStart={lastWeek} initial={lastWeekData} />}
+        {showForm && <MetricsForm key={formWeek} weekStart={formWeek} initial={formData} buttonLabel={formLabel} quiet={formComplete} />}
       </header>
 
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-2 lg:gap-16">
@@ -109,7 +119,14 @@ export default async function NumbersPage({ searchParams }: { searchParams: Prom
           </h2>
           {!goal ? (
             <p className="text-ink-soft">
-              На эту неделю нет цели. Ксения добавляет цели в Notion, в базу «Цели месяца».
+              На эту неделю нет цели.{" "}
+              {isAdmin ? (
+                <Link href="/goals" className="underline underline-offset-4">
+                  Добавить цель месяца
+                </Link>
+              ) : (
+                "Цели задают Ксения и Катя."
+              )}
             </p>
           ) : (
             <div className="flex flex-col gap-8">
@@ -140,7 +157,7 @@ export default async function NumbersPage({ searchParams }: { searchParams: Prom
                     cost.value == null
                       ? "Пока не считается: нет пришедших"
                       : cost.ceiling == null
-                        ? "Потолок не задан в Notion"
+                        ? "Потолок не задан"
                         : cost.over
                           ? `Выше потолка на ${formatMoney(cost.value - cost.ceiling)}. ${FORMULAS.costPerArrival}`
                           : `В пределах потолка. ${FORMULAS.costPerArrival}`
@@ -155,8 +172,8 @@ export default async function NumbersPage({ searchParams }: { searchParams: Prom
           <h2 className="label-caps border-b border-line pb-3 text-ink">Деньги недели</h2>
           <dl className="flex flex-col divide-y divide-line border-b border-line">
             {[
-              { label: "Расход на рекламу", value: formatMoney(data?.adSpend), formula: "факт недели, из базы «Цифры недели»" },
-              { label: "Выручка с новых", value: formatMoney(data?.revenue), formula: "факт недели, из базы «Цифры недели»" },
+              { label: "Расход на рекламу", value: formatMoney(data?.adSpend), formula: "факт недели" },
+              { label: "Выручка с новых", value: formatMoney(data?.revenue), formula: "факт недели" },
               { label: "Цена абонемента", value: formatMoney(conv.costPerSub), formula: FORMULAS.costPerSub },
             ].map((r) => (
               <div key={r.label} className="flex items-baseline justify-between gap-3 py-2.5">

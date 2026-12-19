@@ -7,8 +7,6 @@ export interface Person {
   name: string;
   pin: string;
   role: Role;
-  /** Как человек записан в поле «Кто» в Notion. */
-  notionName: string;
   canEnterMetrics: boolean;
   active: boolean;
   /** «YYYY-MM-DD» — последний день доступа (включительно, по Тбилиси). */
@@ -19,12 +17,11 @@ export interface Person {
 export interface PublicPerson {
   name: string;
   role: Role;
-  notionName: string;
   canEnterMetrics: boolean;
 }
 
 export function toPublic(p: Person): PublicPerson {
-  return { name: p.name, role: p.role, notionName: p.notionName, canEnterMetrics: p.role === "admin" || p.canEnterMetrics };
+  return { name: p.name, role: p.role, canEnterMetrics: p.role === "admin" || p.canEnterMetrics };
 }
 
 export function parseTeam(raw: string | undefined): Person[] {
@@ -56,7 +53,6 @@ export function parseTeam(raw: string | undefined): Person[] {
       name,
       pin,
       role,
-      notionName: typeof o.notionName === "string" && o.notionName.trim() ? o.notionName.trim() : name,
       canEnterMetrics: o.canEnterMetrics === true,
       active: o.active !== false,
       activeUntil,

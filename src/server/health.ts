@@ -1,22 +1,11 @@
 /**
- * Проверка системы: токен, доступ к трём базам, имена и типы свойств, варианты «Статуса».
- * Каждая проверка — строка с понятным текстом, что поправить в Notion.
+ * Проверка системы: база данных, таблицы, команда, секрет сессии.
+ * Каждая проверка — строка с понятным текстом, что поправить.
  */
 import { classifyError } from "@/lib/errors";
 import { plural } from "@/lib/format";
-import {
-  ALL_STATUSES,
-  GOALS_PROP,
-  GOALS_PROP_TYPES,
-  METRICS_PROP,
-  METRICS_PROP_TYPES,
-  TASK_PROP,
-  TASK_PROP_TYPES,
-} from "@/lib/mapping";
-import { invalidate } from "./cache";
-import { dbEnvName, dbId, notionToken, sessionSecret, team, timezone, type DbKey } from "./config";
-import { notionCall } from "./notion";
-import { loadSchema, type DataSourceSchema } from "./schema";
+import { sessionSecret, team, timezone } from "./config";
+import { databaseUrl, db } from "./db";
 
 export interface HealthCheck {
   ok: boolean;
@@ -25,56 +14,14 @@ export interface HealthCheck {
   hint?: string;
 }
 
-const TYPE_RU: Record<string, string> = {
-  title: "Название (title)",
-  status: "Статус (status)",
-  select: "Выбор (select)",
-  multi_select: "Множественный выбор (multi-select)",
-  people: "Люди (people)",
-  date: "Дата (date)",
-  rich_text: "Текст (text)",
-  number: "Число (number)",
-};
-
-const DB_RU: Record<DbKey, string> = {
-  tasks: "База задач",
-  metrics: "База «Цифры недели»",
-  goals: "База «Цели месяца»",
-};
-
-function checkProps(
-  schema: DataSourceSchema,
-  expected: Record<string, readonly string[] | string>,
-  names: Record<string, string>,
-): HealthCheck[] {
-  const out: HealthCheck[] = [];
-  for (const key of Object.keys(names)) {
-    const name = names[key];
-    const want = expected[key];
-    const types = Array.isArray(want) ? want : [want as string];
-    const p = schema.properties[name];
-    if (!p) {
-      out.push({ ok: false, label: `Свойство «${name}»`, hint: `Свойство «${name}» не найдено. Проверьте, что оно так и называется` });
-    } else if (!types.includes(p.type)) {
-      out.push({
-        ok: false,
-        label: `Свойство «${name}»`,
-        hint: `У «${name}» тип ${TYPE_RU[p.type] ?? p.type}, а нужен ${types.map((t) => TYPE_RU[t] ?? t).join(" или ")}`,
-      });
-    } else {
-      out.push({ ok: true, label: `Свойство «${name}» — ${TYPE_RU[p.type] ?? p.type}` });
-    }
-  }
-  return out;
-}
-
 export async function runHealthChecks(): Promise<HealthCheck[]> {
-  invalidate("schema:");
   const checks: HealthCheck[] = [];
 
+  let names: string[] = [];
   try {
     const t = team();
-    checks.push({ ok: true, label: `Команда (TEAM): ${t.map((p) => p.name).join(", ")}` });
+    names = t.map((p) => p.name);
+    checks.push({ ok: true, label: `Команда (TEAM): ${names.join(", ")}` });
   } catch (err) {
     checks.push({ ok: false, label: "Команда (TEAM)", hint: (err as Error).message });
   }
@@ -86,78 +33,63 @@ export async function runHealthChecks(): Promise<HealthCheck[]> {
   }
   checks.push({ ok: true, label: `Часовой пояс: ${timezone()}` });
 
-  try {
-    notionToken();
-    const me = await notionCall({ op: "users.me" }, (c) => c.users.me({}));
-    checks.push({ ok: true, label: `Токен Notion работает (интеграция «${me.name ?? "без имени"}»)` });
-  } catch (err) {
-    const e = classifyError(err);
+  if (!databaseUrl()) {
     checks.push({
       ok: false,
-      label: "Токен Notion",
-      hint:
-        e.kind === "unauthorized" || !process.env.NOTION_TOKEN
-          ? "Токен не подходит или не задан. Создайте новый в Notion → Settings → Connections → Develop or manage integrations и обновите NOTION_TOKEN"
-          : e.message,
+      label: "База данных",
+      hint: "DATABASE_URL не задан. В Vercel: проект → Storage → Create Database → Postgres (Neon) → Connect, затем Redeploy",
     });
     return checks;
   }
 
-  const plans: { key: DbKey; expected: Record<string, readonly string[] | string>; names: Record<string, string> }[] = [
-    { key: "tasks", expected: TASK_PROP_TYPES, names: TASK_PROP },
-    { key: "metrics", expected: METRICS_PROP_TYPES, names: METRICS_PROP },
-    { key: "goals", expected: GOALS_PROP_TYPES, names: GOALS_PROP },
-  ];
-
-  for (const plan of plans) {
-    let schema: DataSourceSchema;
-    try {
-      dbId(plan.key);
-    } catch (err) {
-      checks.push({ ok: false, label: DB_RU[plan.key], hint: `${(err as Error).message}. Скопируйте ссылку на базу в ${dbEnvName(plan.key)}` });
-      continue;
+  try {
+    const d = await db();
+    const [counts] = await d.query<{ tasks: number; open: number; comments: number; weeks: number; goals: number }>(
+      `select
+         (select count(*)::int from tasks where deleted_at is null) as tasks,
+         (select count(*)::int from tasks where deleted_at is null and status <> 'Готово') as open,
+         (select count(*)::int from task_comments) as comments,
+         (select count(*)::int from metric_weeks) as weeks,
+         (select count(*)::int from goals) as goals`,
+    );
+    checks.push({ ok: true, label: "База данных отвечает, таблицы на месте" });
+    checks.push({
+      ok: true,
+      label: `Задач: ${counts.tasks} (открытых ${counts.open}), комментариев: ${counts.comments}, недель с цифрами: ${counts.weeks}, целей: ${counts.goals}`,
+    });
+    if (counts.tasks === 0) {
+      checks.push({ ok: true, label: "Задач пока нет — добавьте их кнопкой «+ Задача» или через «Импорт задач»" });
     }
-    try {
-      schema = await loadSchema(plan.key);
-      checks.push({ ok: true, label: `${DB_RU[plan.key]} доступна интеграции${schema.title ? ` («${schema.title}»)` : ""}` });
-    } catch (err) {
-      const e = classifyError(err);
-      checks.push({
-        ok: false,
-        label: DB_RU[plan.key],
-        hint:
-          e.kind === "no_access"
-            ? `Интеграции не дали доступ. В Notion откройте базу → «•••» справа сверху → Connections → добавьте интеграцию. Проверьте и ${dbEnvName(plan.key)}`
-            : e.message,
-      });
-      continue;
-    }
-    checks.push(...checkProps(schema, plan.expected, plan.names));
 
-    if (plan.key === "tasks") {
-      const status = schema.properties[TASK_PROP.status];
-      if (status?.type === "status") {
-        const have = status.options;
-        const missing = ALL_STATUSES.filter((s) => !have.includes(s));
-        const extra = have.filter((s) => !(ALL_STATUSES as readonly string[]).includes(s));
-        if (missing.length === 0 && extra.length === 0) {
-          checks.push({ ok: true, label: `У «Статуса» ровно четыре варианта: ${ALL_STATUSES.join(", ")}` });
-        } else {
-          const parts: string[] = [];
-          if (missing.length) parts.push(`не хватает: ${missing.map((s) => `«${s}»`).join(", ")}`);
-          if (extra.length) parts.push(`лишние: ${extra.map((s) => `«${s}»`).join(", ")}`);
+    if (names.length > 0) {
+      const strangers = await d.query<{ assignee: string; n: number }>(
+        `select assignee, count(*)::int as n from tasks
+         where deleted_at is null and status <> 'Готово' and assignee is not null and not (assignee = any($1::text[]))
+         group by assignee order by assignee`,
+        [names],
+      );
+      if (strangers.length === 0) {
+        checks.push({ ok: true, label: "У всех открытых задач ответственный из команды" });
+      } else {
+        for (const s of strangers) {
           checks.push({
             ok: false,
-            label: "Варианты «Статуса»",
-            hint: `Нужны ровно четыре варианта: ${ALL_STATUSES.join(", ")}. Сейчас ${parts.join("; ")}`,
+            label: `«${s.assignee}» нет в команде`,
+            hint: `На «${s.assignee}» ${s.n} ${plural(s.n, "открытая задача", "открытые задачи", "открытых задач")}. Переназначьте их или добавьте человека в TEAM`,
           });
         }
       }
-      const block = schema.properties[TASK_PROP.block];
-      if (block?.type === "select") {
-        checks.push({ ok: true, label: `Блоки: ${block.options.join(", ") || "пока нет"}` });
-      }
     }
+  } catch (err) {
+    const e = classifyError(err);
+    checks.push({
+      ok: false,
+      label: "База данных",
+      hint:
+        e.kind === "unavailable"
+          ? "База не отвечает. Проверьте в Vercel → Storage, что база включена, и что DATABASE_URL — от неё"
+          : `Не получилось открыть базу: ${(err as Error).message?.slice(0, 200)}`,
+    });
   }
   return checks;
 }

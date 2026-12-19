@@ -42,12 +42,11 @@ export function api<C>(route: string, handler: Handler<C>, opts: { admin?: boole
     try {
       return await handler(person, req, ctx);
     } catch (err) {
-      const isPage = route.includes("[id]");
-      const e = classifyError(err, isPage ? "page" : "database");
+      const e = classifyError(err);
       if (!(err instanceof UserFacingError)) {
         console.error("[api]", { route, method: req.method, kind: e.kind, code: e.code, message: (err as Error)?.message?.slice(0, 300) });
       }
-      return jsonError(e.message, e.httpStatus, { kind: e.kind, health: person.role === "admin" && (e.kind === "unauthorized" || e.kind === "no_access" || e.kind === "validation") });
+      return jsonError(e.message, e.httpStatus, { kind: e.kind, health: person.role === "admin" && e.kind === "config" });
     }
   };
 }

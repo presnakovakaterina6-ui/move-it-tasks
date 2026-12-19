@@ -1,16 +1,15 @@
 /**
- * npm run import-tasks -- путь/к/файлу.md [--dry-run] [--year 2027]
- * Читает markdown-таблицу «Задача | Статус | Тип | Блок | Кто | Срок | Комментарий» и создаёт страницы в базе задач.
- * Идемпотентно: задача с тем же кодом «Т…» (или, если кода нет, с тем же названием) обновляется, а не дублируется.
+ * npm run import-tasks -- путь/к/файлу.csv [--dry-run] [--year 2027]
+ * Читает таблицу задач (CSV из Notion или markdown «Задача | Статус | Тип | Блок | Кто | Срок | Комментарий»)
+ * и записывает в базу дашборда. Повторный запуск не создаёт дубли: задача с тем же кодом «Т…»
+ * (а без кода — с тем же названием) обновляется.
+ * То же самое есть в дашборде: «Импорт задач» внизу экрана у Ксении и Кати.
  */
 import { readFileSync } from "node:fs";
-import { isFullPage, type PageObjectResponse } from "@notionhq/client";
-import { formatDayShort } from "../src/lib/dates";
-import { parseTasksMarkdown, type ImportRow } from "../src/lib/import-parser";
-import { assigneeValue, pageToTask, TASK_PROP, toRichText, type PageLike, type Task } from "../src/lib/mapping";
-import { timezone } from "../src/server/config";
-import { collectAll, notionCall } from "../src/server/notion";
-import { assigneeKind, loadSchema } from "../src/server/schema";
+import { parseTasksText } from "../src/lib/import-parser";
+import { team } from "../src/server/config";
+import { closeDb, databaseUrl } from "../src/server/db";
+import { applyImport, planImport } from "../src/server/import";
 
 function parseArgs(argv: string[]) {
   let file: string | null = null;
@@ -30,10 +29,7 @@ function parseArgs(argv: string[]) {
   return { file, dryRun, year };
 }
 
-function describe(row: ImportRow): string {
-  const due = row.due ? formatDayShort(row.due) : "без срока";
-  return `${row.fullTitle}  ·  ${row.status} · ${row.type} · ${row.block ?? "без блока"} · ${row.assignee ?? "никто"} · ${due}`;
-}
+const ACTION_RU = { create: "+ новая     ", update: "~ обновится ", same: "= без изменений" } as const;
 
 async function main() {
   const { file, dryRun, year } = parseArgs(process.argv.slice(2));
@@ -41,16 +37,27 @@ async function main() {
     console.error("Укажите файл: npm run import-tasks -- examples/tasks-january-2027.md --dry-run");
     process.exit(1);
   }
-  let md: string;
+  let text: string;
   try {
-    md = readFileSync(file, "utf8");
+    text = readFileSync(file, "utf8");
   } catch {
     console.error(`✗ Файл ${file} не найден`);
     process.exit(1);
   }
+  if (!databaseUrl()) {
+    console.error("✗ DATABASE_URL не задан. Впишите адрес базы в .env (см. .env.example)");
+    process.exit(1);
+  }
 
-  const parsed = parseTasksMarkdown(md, { year });
-  console.log(`Строк задач: ${parsed.rows.length}${dryRun ? "  (пробный режим — в Notion ничего не пишется)" : ""}\n`);
+  let names: string[] | undefined;
+  try {
+    names = team().map((p) => p.name);
+  } catch {
+    console.log("! TEAM не задан — имена из колонки «Кто» возьмём как есть\n");
+  }
+
+  const parsed = parseTasksText(text, { year, team: names });
+  console.log(`Формат: ${parsed.format === "csv" ? "CSV" : "markdown"}. Строк задач: ${parsed.rows.length}${dryRun ? "  (пробный режим — в базу ничего не пишется)" : ""}\n`);
   for (const w of parsed.warnings) console.log(`! строка ${w.line}: ${w.reason}`);
   if (parsed.errors.length) {
     console.log("\nНе разобрались (пропущены):");
@@ -59,78 +66,17 @@ async function main() {
   }
   if (parsed.rows.length === 0) return;
 
-  const schema = await loadSchema("tasks");
-  const kind = assigneeKind(schema);
-  const statusOptions = schema.properties[TASK_PROP.status]?.options ?? [];
-
-  // Все задачи базы, включая закрытые — чтобы не создавать дубли.
-  const pages = await collectAll({ op: "tasks.query.all", id: schema.dataSourceId }, (c, cursor) =>
-    c.dataSources.query({ data_source_id: schema.dataSourceId, start_cursor: cursor, page_size: 100 }),
-  );
-  const tasks: Task[] = pages.filter(isFullPage).map((p: PageObjectResponse) => pageToTask(p as unknown as PageLike, timezone()));
-  const byCode = new Map(tasks.filter((t) => t.code).map((t) => [t.code as string, t]));
-  const byTitle = new Map(tasks.map((t) => [t.fullTitle.trim(), t]));
-  const userIds = new Map(tasks.filter((t) => t.assignee && t.assigneeId).map((t) => [t.assignee as string, t.assigneeId as string]));
-
-  let created = 0;
-  let updated = 0;
-  let failed = 0;
-
-  for (const row of parsed.rows) {
-    const existing = (row.code && byCode.get(row.code)) || byTitle.get(row.fullTitle.trim());
-    const verb = existing ? "обновить" : "создать";
-    if (!statusOptions.includes(row.status)) {
-      console.log(`✗ ${row.fullTitle}: в Notion нет статуса «${row.status}». Задача пропущена`);
-      failed++;
-      continue;
-    }
-    if (row.assignee && kind === "people" && !userIds.has(row.assignee)) {
-      console.log(`✗ ${row.fullTitle}: «Кто» — люди Notion, а пользователя «${row.assignee}» в базе ещё не встречали. Назначьте его в Notion вручную`);
-      failed++;
-      continue;
-    }
-    if (dryRun) {
-      console.log(`${verb}: ${describe(row)}`);
-      continue;
-    }
-    const properties: Record<string, unknown> = {
-      [TASK_PROP.title]: { title: toRichText(row.fullTitle) },
-      [TASK_PROP.status]: { status: { name: row.status } },
-      [TASK_PROP.type]: { select: { name: row.type } },
-      [TASK_PROP.block]: { select: row.block ? { name: row.block } : null },
-      [TASK_PROP.due]: { date: row.due ? { start: row.due } : null },
-      [TASK_PROP.comment]: { rich_text: row.comment ? toRichText(row.comment) : [] },
-    };
-    if (row.assignee) properties[TASK_PROP.assignee] = assigneeValue(kind, row.assignee, userIds.get(row.assignee) ?? null);
-    try {
-      if (existing) {
-        await notionCall({ op: "import.update", id: existing.id }, (c) => c.pages.update({ page_id: existing.id, properties: properties as never }));
-        updated++;
-      } else {
-        await notionCall({ op: "import.create", id: schema.dataSourceId }, (c) =>
-          c.pages.create({ parent: { data_source_id: schema.dataSourceId }, properties: properties as never }),
-        );
-        created++;
-      }
-      console.log(`✓ ${verb === "создать" ? "создана" : "обновлена"}: ${describe(row)}`);
-    } catch (err) {
-      failed++;
-      console.log(`✗ ${row.fullTitle}: ${(err as Error).message}`);
-    }
+  const plan = dryRun ? await planImport(parsed.rows) : (await applyImport(parsed.rows, "импорт")).plan;
+  for (const p of plan) {
+    console.log(`${ACTION_RU[p.action]} ${p.code ? `${p.code} · ` : ""}${p.title}${p.changes.length ? `\n               ${p.changes.join(", ")}` : ""}`);
   }
-
-  if (dryRun) {
-    console.log("\nЭто был пробный запуск. Чтобы записать в Notion, запустите ту же команду без --dry-run.");
-  } else {
-    console.log(`\nГотово: создано ${created}, обновлено ${updated}, с ошибкой ${failed}, не разобрано строк ${parsed.errors.length}.`);
-  }
+  const count = (a: string) => plan.filter((p) => p.action === a).length;
+  console.log(`\n${dryRun ? "Будет" : "Готово"}: новых ${count("create")}, обновлено ${count("update")}, без изменений ${count("same")}, ошибок ${parsed.errors.length}`);
 }
 
-main().catch((err) => {
-  const code = (err as { code?: string }).code;
-  if (code === "unauthorized") console.error("\n✗ Токен Notion не подходит. Проверьте NOTION_TOKEN в .env");
-  else if (code === "object_not_found" || code === "restricted_resource") {
-    console.error("\n✗ Интеграция не видит базу задач. В Notion: база → «•••» → Connections → добавьте интеграцию. Проверьте NOTION_TASKS_DB_ID");
-  } else console.error("\n✗ Не получилось:", (err as Error).message);
-  process.exit(1);
-});
+main()
+  .catch((err) => {
+    console.error("✗", (err as Error).message);
+    process.exitCode = 1;
+  })
+  .finally(() => closeDb());
